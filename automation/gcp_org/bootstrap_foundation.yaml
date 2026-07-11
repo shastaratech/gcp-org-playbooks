@@ -1,0 +1,58 @@
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: shastaratech_gcp_foundation_bootstrap
+  path: automation/gcp_org/bootstrap-foundation
+  description: Print the recommended ShastaraTech Google Cloud foundation bootstrap sequence
+
+executor:
+  profile: local
+  version: noetl-runtime/1
+
+workload:
+  action: help
+  org_id: "561323743912"
+
+workflow:
+  - step: start
+    desc: Show bootstrap sequence
+    tool:
+      kind: shell
+      cmds:
+        - |
+          ACTION="{{ workload.action }}"
+          if [ "$ACTION" != "plan" ]; then
+            cat <<'EOF'
+          Usage:
+            noetl run automation/gcp_org/bootstrap_foundation.yaml --runtime local \
+              --set action=plan
+          EOF
+            exit 0
+          fi
+
+          cat <<'EOF'
+          Recommended sequence:
+
+          1. Create standard folders:
+             noetl run automation/gcp_org/org_folders.yaml --runtime local \
+               --set action=apply \
+               --set org_id=561323743912
+
+          2. Grant org admins:
+             noetl run automation/gcp_org/org_iam.yaml --runtime local \
+               --set action=apply \
+               --set org_id=561323743912 \
+               --set admin_users="..."
+
+          3. Grant billing access:
+             noetl run automation/gcp_org/billing_iam.yaml --runtime local \
+               --set action=apply \
+               --set billing_account_id="$SHASTARATECH_BILLING_ACCOUNT_ID" \
+               --set admin_users="..."
+
+          4. Create/configure YouTube publisher project:
+             noetl run automation/gcp_org/youtube_publisher_project.yaml --runtime local \
+               --set action=apply \
+               --set billing_account_id="$SHASTARATECH_BILLING_ACCOUNT_ID"
+          EOF
+

@@ -1,0 +1,110 @@
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: shastaratech_gcp_project_factory
+  path: automation/gcp_org/project-factory
+  description: Create, move, link billing, and enable APIs for a Google Cloud project
+
+executor:
+  profile: local
+  version: noetl-runtime/1
+
+workload:
+  action: help
+  org_id: "561323743912"
+  folder_name: ""
+  folder_id: ""
+  project_id: ""
+  display_name: ""
+  billing_account_id: ""
+  apis: ""
+
+workflow:
+  - step: start
+    desc: Manage a Google Cloud project
+    tool:
+      kind: shell
+      cmds:
+        - |
+          set -e
+          ACTION="{{ workload.action }}"
+          ORG_ID="{{ workload.org_id }}"
+          PROJECT_ID="{{ workload.project_id }}"
+          DISPLAY_NAME="{{ workload.display_name }}"
+          FOLDER_NAME="{{ workload.folder_name }}"
+          FOLDER_ID="{{ workload.folder_id }}"
+          BILLING_ACCOUNT_ID="{{ workload.billing_account_id }}"
+          APIS="{{ workload.apis }}"
+
+          usage() {
+            cat <<'EOF'
+          Usage:
+            noetl run automation/gcp_org/project_factory.yaml --runtime local \
+              --set action=<plan|apply|status> \
+              --set org_id=561323743912 \
+              --set folder_name=20-media \
+              --set project_id=shastaratech-youtube-prod \
+              --set display_name="ShastaraTech YouTube Publisher" \
+              --set billing_account_id="$SHASTARATECH_BILLING_ACCOUNT_ID" \
+              --set apis="youtube.googleapis.com,iam.googleapis.com,serviceusage.googleapis.com"
+          EOF
+          }
+
+          resolve_folder_id() {
+            if [ -n "$FOLDER_ID" ]; then
+              echo "$FOLDER_ID"
+              return
+            fi
+            if [ -n "$FOLDER_NAME" ]; then
+              gcloud resource-manager folders list \
+                --organization="$ORG_ID" \
+                --filter="displayName=$FOLDER_NAME" \
+                --format="value(name)" | head -1 | sed 's#folders/##'
+            fi
+          }
+
+          case "$ACTION" in
+            plan)
+              if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
+              if [ -z "$DISPLAY_NAME" ]; then DISPLAY_NAME="$PROJECT_ID"; fi
+              echo "Plan project:"
+              echo "  project_id: $PROJECT_ID"
+              echo "  display:    $DISPLAY_NAME"
+              echo "  org_id:     $ORG_ID"
+              echo "  folder:     ${FOLDER_NAME}${FOLDER_ID}"
+              if [ -n "$BILLING_ACCOUNT_ID" ]; then echo "  billing:    provided"; else echo "  billing:    not provided"; fi
+              echo "  apis:       $APIS"
+              ;;
+            apply)
+              if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
+              if [ -z "$DISPLAY_NAME" ]; then DISPLAY_NAME="$PROJECT_ID"; fi
+              FOLDER_ID="$(resolve_folder_id)"
+              if [ -z "$FOLDER_ID" ]; then echo "ERROR: folder_id or folder_name is required"; exit 1; fi
+              if gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
+                echo "Project exists: $PROJECT_ID"
+              else
+                gcloud projects create "$PROJECT_ID" --name="$DISPLAY_NAME" --folder="$FOLDER_ID"
+              fi
+              if [ -n "$BILLING_ACCOUNT_ID" ]; then
+                gcloud beta billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT_ID"
+              else
+                echo "Skipping billing link because billing_account_id is empty"
+              fi
+              if [ -n "$APIS" ]; then
+                IFS=',' read -r -a API_LIST <<< "$APIS"
+                for API in "${API_LIST[@]}"; do
+                  gcloud services enable "$API" --project "$PROJECT_ID"
+                done
+              fi
+              ;;
+            status)
+              if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
+              gcloud projects describe "$PROJECT_ID" --format="yaml(projectId,name,projectNumber,lifecycleState,parent)"
+              gcloud beta billing projects describe "$PROJECT_ID" --format="yaml(billingAccountName,billingEnabled)" || true
+              gcloud services list --enabled --project "$PROJECT_ID" --format="table(config.name,state)" || true
+              ;;
+            help|*)
+              usage
+              ;;
+          esac
+

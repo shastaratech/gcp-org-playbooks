@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+*.local.json
+*.local.yaml
+*.local.yml
+client_secret*.json
+token*.json
+build/
+tmp/
+

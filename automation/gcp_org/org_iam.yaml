@@ -1,0 +1,90 @@
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: shastaratech_gcp_org_iam
+  path: automation/gcp_org/org-iam
+  description: Grant organization-level IAM roles to ShastaraTech admin users or groups
+
+executor:
+  profile: local
+  version: noetl-runtime/1
+
+workload:
+  action: help
+  org_id: "561323743912"
+  admin_users: ""
+  admin_groups: ""
+  roles: "roles/resourcemanager.organizationAdmin,roles/resourcemanager.folderAdmin,roles/resourcemanager.projectCreator,roles/iam.securityAdmin,roles/serviceusage.serviceUsageAdmin"
+
+workflow:
+  - step: start
+    desc: Manage organization-level IAM
+    tool:
+      kind: shell
+      cmds:
+        - |
+          set -e
+          ACTION="{{ workload.action }}"
+          ORG_ID="{{ workload.org_id }}"
+
+          usage() {
+            cat <<'EOF'
+          Usage:
+            noetl run automation/gcp_org/org_iam.yaml --runtime local \
+              --set action=<plan|apply|status> \
+              --set org_id=561323743912 \
+              --set admin_users="user1@example.com,user2@example.com"
+
+          Prefer groups long-term:
+            --set admin_groups="gcp-org-admins@example.com"
+          EOF
+          }
+
+          members() {
+            MEMBERS=""
+            if [ -n "{{ workload.admin_users }}" ]; then
+              IFS=',' read -r -a USERS <<< "{{ workload.admin_users }}"
+              for USER in "${USERS[@]}"; do MEMBERS="$MEMBERS user:$USER"; done
+            fi
+            if [ -n "{{ workload.admin_groups }}" ]; then
+              IFS=',' read -r -a GROUP_LIST <<< "{{ workload.admin_groups }}"
+              for GROUP in "${GROUP_LIST[@]}"; do MEMBERS="$MEMBERS group:$GROUP"; done
+            fi
+            echo "$MEMBERS"
+          }
+
+          case "$ACTION" in
+            plan)
+              MEMBERS="$(members)"
+              if [ -z "$MEMBERS" ]; then echo "ERROR: Set admin_users or admin_groups"; exit 1; fi
+              IFS=',' read -r -a ROLES <<< "{{ workload.roles }}"
+              for MEMBER in $MEMBERS; do
+                for ROLE in "${ROLES[@]}"; do
+                  echo "would grant $ROLE to $MEMBER on organizations/$ORG_ID"
+                done
+              done
+              ;;
+            apply)
+              MEMBERS="$(members)"
+              if [ -z "$MEMBERS" ]; then echo "ERROR: Set admin_users or admin_groups"; exit 1; fi
+              IFS=',' read -r -a ROLES <<< "{{ workload.roles }}"
+              for MEMBER in $MEMBERS; do
+                for ROLE in "${ROLES[@]}"; do
+                  echo "Granting $ROLE to $MEMBER"
+                  gcloud organizations add-iam-policy-binding "$ORG_ID" \
+                    --member="$MEMBER" \
+                    --role="$ROLE" \
+                    --quiet
+                done
+              done
+              ;;
+            status)
+              gcloud organizations get-iam-policy "$ORG_ID" \
+                --flatten="bindings[].members" \
+                --format="table(bindings.role,bindings.members)" \
+                --filter="bindings.role:(roles/resourcemanager.organizationAdmin roles/resourcemanager.folderAdmin roles/resourcemanager.projectCreator roles/iam.securityAdmin roles/serviceusage.serviceUsageAdmin)"
+              ;;
+            help|*)
+              usage
+              ;;
+          esac
