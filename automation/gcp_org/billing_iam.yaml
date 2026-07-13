@@ -3,7 +3,7 @@ kind: Playbook
 metadata:
   name: shastaratech_gcp_billing_iam
   path: automation/gcp_org/billing-iam
-  description: Grant IAM roles on a Google Cloud Billing account without committing account IDs
+  description: Emit Google API operation specs for billing-account IAM without committing account IDs
 
 executor:
   profile: local
@@ -50,31 +50,49 @@ workflow:
             echo "$MEMBERS"
           }
 
+          emit_binding() {
+            local MEMBER="$1"
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudbilling.googleapis.com",
+            "api_version": "v1",
+            "action": "billingAccounts.iam.ensure_binding",
+            "resource": "billingAccounts/$BILLING_ACCOUNT_ID",
+            "member": "$MEMBER",
+            "role": "{{ workload.billing_role }}",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+          }
+
+          emit_status() {
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudbilling.googleapis.com",
+            "api_version": "v1",
+            "action": "billingAccounts.iam.get_policy",
+            "resource": "billingAccounts/$BILLING_ACCOUNT_ID",
+            "dry_run": true
+          }
+          EOF
+          }
+
           case "$ACTION" in
-            plan)
+            plan|apply)
               if [ -z "$BILLING_ACCOUNT_ID" ]; then echo "ERROR: billing_account_id is required"; exit 1; fi
               MEMBERS="$(members)"
               if [ -z "$MEMBERS" ]; then echo "ERROR: Set admin_users or admin_groups"; exit 1; fi
               for MEMBER in $MEMBERS; do
-                echo "would grant {{ workload.billing_role }} to $MEMBER on billing account $BILLING_ACCOUNT_ID"
-              done
-              ;;
-            apply)
-              if [ -z "$BILLING_ACCOUNT_ID" ]; then echo "ERROR: billing_account_id is required"; exit 1; fi
-              MEMBERS="$(members)"
-              if [ -z "$MEMBERS" ]; then echo "ERROR: Set admin_users or admin_groups"; exit 1; fi
-              for MEMBER in $MEMBERS; do
-                gcloud beta billing accounts add-iam-policy-binding "$BILLING_ACCOUNT_ID" \
-                  --member="$MEMBER" \
-                  --role="{{ workload.billing_role }}" \
-                  --quiet
+                emit_binding "$MEMBER"
               done
               ;;
             status)
               if [ -z "$BILLING_ACCOUNT_ID" ]; then echo "ERROR: billing_account_id is required"; exit 1; fi
-              gcloud beta billing accounts get-iam-policy "$BILLING_ACCOUNT_ID" \
-                --flatten="bindings[].members" \
-                --format="table(bindings.role,bindings.members)"
+              emit_status
               ;;
             help|*)
               usage

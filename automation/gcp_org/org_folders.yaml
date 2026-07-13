@@ -3,7 +3,7 @@ kind: Playbook
 metadata:
   name: shastaratech_gcp_org_folders
   path: automation/gcp_org/org-folders
-  description: Create or inspect standard folders under the ShastaraTech Google Cloud organization
+  description: Emit Google API operation specs to create or inspect standard folders under the ShastaraTech Google Cloud organization
   labels:
     shastaratech.io/provider: gcp
     shastaratech.io/category: org-foundation
@@ -43,52 +43,38 @@ workflow:
           EOF
           }
 
-          require_gcloud() {
-            command -v gcloud >/dev/null 2>&1 || { echo "ERROR: gcloud is required"; exit 1; }
-            gcloud auth list --filter="status:ACTIVE" --format="value(account)" | grep -q . || {
-            echo "ERROR: No active gcloud account. Run: gcloud auth login"
-            exit 1
+          emit_operation() {
+            local ACTION_NAME="$1"
+            local FOLDER="$2"
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudresourcemanager.googleapis.com",
+            "api_version": "v3",
+            "action": "$ACTION_NAME",
+            "parent": "organizations/$ORG_ID",
+            "display_name": "$FOLDER",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
           }
-            gcloud organizations describe "$ORG_ID" --format="value(displayName)" >/dev/null
+          EOF
           }
 
           case "$ACTION" in
             plan)
-              require_gcloud
-              echo "Plan: ensure folders exist under organizations/$ORG_ID"
+              echo "Plan: emit Google API specs to ensure folders exist under organizations/$ORG_ID"
               for FOLDER in 00-shared 10-platform 20-media 30-websites 90-sandbox; do
-                if gcloud resource-manager folders list \
-                  --organization="$ORG_ID" \
-                  --filter="displayName=$FOLDER" \
-                  --format="value(name)" | grep -q .; then
-                  echo "  exists: $FOLDER"
-                else
-                  echo "  create: $FOLDER"
-                fi
+                emit_operation "folders.ensure" "$FOLDER"
               done
               ;;
             apply)
-              require_gcloud
+              echo "Apply: emit Google API specs for provider-tool execution"
               for FOLDER in 00-shared 10-platform 20-media 30-websites 90-sandbox; do
-                EXISTING=$(gcloud resource-manager folders list \
-                  --organization="$ORG_ID" \
-                  --filter="displayName=$FOLDER" \
-                  --format="value(name)" | head -1)
-                if [ -n "$EXISTING" ]; then
-                  echo "Folder exists: $FOLDER ($EXISTING)"
-                else
-                  echo "Creating folder: $FOLDER"
-                  gcloud resource-manager folders create \
-                    --display-name="$FOLDER" \
-                    --organization="$ORG_ID"
-                fi
+                emit_operation "folders.ensure" "$FOLDER"
               done
               ;;
             status)
-              require_gcloud
-              gcloud resource-manager folders list \
-                --organization="$ORG_ID" \
-                --format="table(displayName,name,lifecycleState)"
+              emit_operation "folders.list" "*"
               ;;
             help|*)
               usage

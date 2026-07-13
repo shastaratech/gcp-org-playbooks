@@ -17,9 +17,12 @@ organization management.
 noetl run <playbook.yaml> --runtime local --set action=plan
 ```
 
+- Prefer Google API operation specs over `gcloud` shell commands. If a playbook
+  needs a capability not yet supported by NoETL, emit a typed operation spec and
+  document the required provider-tool behavior.
+
 ## Source References
 
 - NoETL meta: `/Users/akuksin/projects/noetl/ai-meta`
 - NoETL operational playbooks:
   `/Users/akuksin/projects/noetl/ai-meta/repos/ops`
-

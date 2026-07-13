@@ -3,7 +3,7 @@ kind: Playbook
 metadata:
   name: shastaratech_youtube_publisher_project
   path: automation/gcp_org/youtube-publisher-project
-  description: Create/configure the ShastaraTech YouTube publisher Google Cloud project
+  description: Emit Google API operation specs for the ShastaraTech YouTube publisher Google Cloud project
 
 executor:
   profile: local
@@ -46,48 +46,92 @@ workflow:
           EOF
           }
 
+          emit_project_spec() {
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudresourcemanager.googleapis.com",
+            "api_version": "v3",
+            "action": "projects.ensure",
+            "project_id": "$PROJECT_ID",
+            "display_name": "$DISPLAY_NAME",
+            "parent": "folders/by-display-name/$FOLDER_NAME",
+            "parent_org": "organizations/$ORG_ID",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+          }
+
+          emit_billing_spec() {
+            if [ -z "$BILLING_ACCOUNT_ID" ]; then return; fi
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudbilling.googleapis.com",
+            "api_version": "v1",
+            "action": "projects.billing.link",
+            "project_id": "$PROJECT_ID",
+            "billing_account": "billingAccounts/$BILLING_ACCOUNT_ID",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+          }
+
+          emit_api_specs() {
+            IFS=',' read -r -a API_LIST <<< "$APIS"
+            for API in "${API_LIST[@]}"; do
+              cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "serviceusage.googleapis.com",
+            "api_version": "v1",
+            "action": "services.enable",
+            "project_id": "$PROJECT_ID",
+            "service_name": "$API",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+            done
+          }
+
+          emit_status() {
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudresourcemanager.googleapis.com",
+            "api_version": "v3",
+            "action": "projects.describe",
+            "project_id": "$PROJECT_ID",
+            "dry_run": true
+          }
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "serviceusage.googleapis.com",
+            "api_version": "v1",
+            "action": "services.list_enabled",
+            "project_id": "$PROJECT_ID",
+            "service_filter": "youtube.googleapis.com,iam.googleapis.com,serviceusage.googleapis.com,cloudresourcemanager.googleapis.com",
+            "dry_run": true
+          }
+          EOF
+          }
+
           case "$ACTION" in
-            plan)
-              echo "Plan YouTube publisher project:"
-              echo "  project_id: $PROJECT_ID"
-              echo "  display:    $DISPLAY_NAME"
-              echo "  folder:     $FOLDER_NAME"
-              echo "  org_id:     $ORG_ID"
-              if [ -n "$BILLING_ACCOUNT_ID" ]; then echo "  billing:    provided"; else echo "  billing:    not provided"; fi
-              echo "  apis:       $APIS"
+            plan|apply)
+              emit_project_spec
+              emit_billing_spec
+              emit_api_specs
               echo "No OAuth secrets will be created or stored by this playbook."
               ;;
-            apply)
-              FOLDER_ID=$(gcloud resource-manager folders list \
-                --organization="$ORG_ID" \
-                --filter="displayName=$FOLDER_NAME" \
-                --format="value(name)" | head -1 | sed 's#folders/##')
-              if [ -z "$FOLDER_ID" ]; then
-                echo "ERROR: folder $FOLDER_NAME not found. Run org_folders.yaml first."
-                exit 1
-              fi
-              if gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
-                echo "Project exists: $PROJECT_ID"
-              else
-                gcloud projects create "$PROJECT_ID" --name="$DISPLAY_NAME" --folder="$FOLDER_ID"
-              fi
-              if [ -n "$BILLING_ACCOUNT_ID" ]; then
-                gcloud beta billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT_ID"
-              else
-                echo "WARNING: billing_account_id not provided; billing link skipped"
-              fi
-              IFS=',' read -r -a API_LIST <<< "$APIS"
-              for API in "${API_LIST[@]}"; do
-                gcloud services enable "$API" --project "$PROJECT_ID"
-              done
-              ;;
             status)
-              gcloud projects describe "$PROJECT_ID" --format="yaml(projectId,name,projectNumber,lifecycleState,parent)"
-              gcloud beta billing projects describe "$PROJECT_ID" --format="yaml(billingAccountName,billingEnabled)" || true
-              gcloud services list --enabled --project "$PROJECT_ID" --format="table(config.name,state)" | grep -E "NAME|youtube|iam|serviceusage|cloudresourcemanager" || true
+              emit_status
               ;;
             help|*)
               usage
               ;;
           esac
-

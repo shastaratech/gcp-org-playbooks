@@ -10,7 +10,10 @@ ORG_ID=561323743912
 ```
 
 These playbooks are intentionally dry-run first. Use `--set action=plan` to see
-what will happen, then `--set action=apply` when you are ready.
+what will happen. The current implementation emits Google API operation specs
+instead of invoking `gcloud`; actual mutation is intended to move behind a
+NoETL provider tool backed by Google APIs and, where suitable, the official
+Google Cloud Rust SDK.
 
 ## Repo Scope
 
@@ -32,14 +35,16 @@ what will happen, then `--set action=apply` when you are ready.
 ## Prerequisites
 
 ```bash
-gcloud auth login
-gcloud auth application-default login
-gcloud config set account <admin-account>
 noetl --version
 ```
 
 Recommended NoETL version is `>= 2.8.7`; older local-mode builds may still run
 simple shell playbooks but might not support every current routing feature.
+
+For future `apply` support, the NoETL provider tool should resolve Google
+Application Default Credentials or another approved auth method outside this
+public repo. Do not commit OAuth exports, service-account keys, tokens, or
+billing account IDs.
 
 ## Folder Layout
 
@@ -109,6 +114,20 @@ noetl run automation/gcp_org/youtube_publisher_project.yaml --runtime local \
 | `automation/gcp_org/project_factory.yaml` | Create/move/link projects and enable APIs. |
 | `automation/gcp_org/youtube_publisher_project.yaml` | Create/configure the YouTube publisher project. |
 | `automation/gcp_org/bootstrap_foundation.yaml` | Print the recommended bootstrap sequence. |
+
+## API Runtime Direction
+
+See [docs/noetl-google-api-runtime.md](docs/noetl-google-api-runtime.md) for
+the provider-tool design. The short version:
+
+```text
+NoETL playbook -> provider operation spec -> NoETL provider tool -> Google APIs
+```
+
+Google announced an official Rust SDK for Google Cloud in 2025, and the current
+Google Rust overview says it supports 150+ services. The NoETL-side goal is a
+cross-cloud provider tool interface that can use Google, AWS, and Azure Rust
+SDKs behind a stable playbook contract.
 
 ## Related Repos
 

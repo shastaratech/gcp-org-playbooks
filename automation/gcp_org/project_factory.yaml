@@ -3,7 +3,7 @@ kind: Playbook
 metadata:
   name: shastaratech_gcp_project_factory
   path: automation/gcp_org/project-factory
-  description: Create, move, link billing, and enable APIs for a Google Cloud project
+  description: Emit Google API operation specs to create, move, link billing, and enable APIs for a Google Cloud project
 
 executor:
   profile: local
@@ -50,61 +50,102 @@ workflow:
           EOF
           }
 
-          resolve_folder_id() {
-            if [ -n "$FOLDER_ID" ]; then
-              echo "$FOLDER_ID"
-              return
-            fi
-            if [ -n "$FOLDER_NAME" ]; then
-              gcloud resource-manager folders list \
-                --organization="$ORG_ID" \
-                --filter="displayName=$FOLDER_NAME" \
-                --format="value(name)" | head -1 | sed 's#folders/##'
-            fi
+          folder_parent() {
+            if [ -n "$FOLDER_ID" ]; then echo "folders/$FOLDER_ID"; return; fi
+            if [ -n "$FOLDER_NAME" ]; then echo "folders/by-display-name/$FOLDER_NAME"; return; fi
+            echo ""
+          }
+
+          emit_project_spec() {
+            local PARENT="$1"
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudresourcemanager.googleapis.com",
+            "api_version": "v3",
+            "action": "projects.ensure",
+            "project_id": "$PROJECT_ID",
+            "display_name": "$DISPLAY_NAME",
+            "parent": "$PARENT",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+          }
+
+          emit_billing_spec() {
+            if [ -z "$BILLING_ACCOUNT_ID" ]; then return; fi
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudbilling.googleapis.com",
+            "api_version": "v1",
+            "action": "projects.billing.link",
+            "project_id": "$PROJECT_ID",
+            "billing_account": "billingAccounts/$BILLING_ACCOUNT_ID",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+          }
+
+          emit_api_specs() {
+            if [ -z "$APIS" ]; then return; fi
+            IFS=',' read -r -a API_LIST <<< "$APIS"
+            for API in "${API_LIST[@]}"; do
+              cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "serviceusage.googleapis.com",
+            "api_version": "v1",
+            "action": "services.enable",
+            "project_id": "$PROJECT_ID",
+            "service_name": "$API",
+            "dry_run": "$([ "$ACTION" = apply ] && echo false || echo true)"
+          }
+          EOF
+            done
+          }
+
+          emit_status() {
+            cat <<EOF
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "cloudresourcemanager.googleapis.com",
+            "api_version": "v3",
+            "action": "projects.describe",
+            "project_id": "$PROJECT_ID",
+            "dry_run": true
+          }
+          {
+            "provider": "google",
+            "runtime": "noetl-provider-google",
+            "service": "serviceusage.googleapis.com",
+            "api_version": "v1",
+            "action": "services.list_enabled",
+            "project_id": "$PROJECT_ID",
+            "dry_run": true
+          }
+          EOF
           }
 
           case "$ACTION" in
-            plan)
+            plan|apply)
               if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
               if [ -z "$DISPLAY_NAME" ]; then DISPLAY_NAME="$PROJECT_ID"; fi
-              echo "Plan project:"
-              echo "  project_id: $PROJECT_ID"
-              echo "  display:    $DISPLAY_NAME"
-              echo "  org_id:     $ORG_ID"
-              echo "  folder:     ${FOLDER_NAME}${FOLDER_ID}"
-              if [ -n "$BILLING_ACCOUNT_ID" ]; then echo "  billing:    provided"; else echo "  billing:    not provided"; fi
-              echo "  apis:       $APIS"
-              ;;
-            apply)
-              if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
-              if [ -z "$DISPLAY_NAME" ]; then DISPLAY_NAME="$PROJECT_ID"; fi
-              FOLDER_ID="$(resolve_folder_id)"
-              if [ -z "$FOLDER_ID" ]; then echo "ERROR: folder_id or folder_name is required"; exit 1; fi
-              if gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
-                echo "Project exists: $PROJECT_ID"
-              else
-                gcloud projects create "$PROJECT_ID" --name="$DISPLAY_NAME" --folder="$FOLDER_ID"
-              fi
-              if [ -n "$BILLING_ACCOUNT_ID" ]; then
-                gcloud beta billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT_ID"
-              else
-                echo "Skipping billing link because billing_account_id is empty"
-              fi
-              if [ -n "$APIS" ]; then
-                IFS=',' read -r -a API_LIST <<< "$APIS"
-                for API in "${API_LIST[@]}"; do
-                  gcloud services enable "$API" --project "$PROJECT_ID"
-                done
-              fi
+              PARENT="$(folder_parent)"
+              if [ -z "$PARENT" ]; then echo "ERROR: folder_id or folder_name is required"; exit 1; fi
+              emit_project_spec "$PARENT"
+              emit_billing_spec
+              emit_api_specs
               ;;
             status)
               if [ -z "$PROJECT_ID" ]; then echo "ERROR: project_id is required"; exit 1; fi
-              gcloud projects describe "$PROJECT_ID" --format="yaml(projectId,name,projectNumber,lifecycleState,parent)"
-              gcloud beta billing projects describe "$PROJECT_ID" --format="yaml(billingAccountName,billingEnabled)" || true
-              gcloud services list --enabled --project "$PROJECT_ID" --format="table(config.name,state)" || true
+              emit_status
               ;;
             help|*)
               usage
               ;;
           esac
-
